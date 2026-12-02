@@ -17,6 +17,7 @@
   .conn-st { font-size: 0.75em; padding: 3px 8px; border-radius: 4px; background: #333; color: #aaa; }
   .conn-ok { background: #1b5e20; color: #a5d6a7; }
   .conn-err { background: #b71c1c; color: #ffcdd2; }
+  .conn-warn { background: #e65100; color: #ffe0b2; }
   .ch-card { display: flex; justify-content: space-between; align-items: center; background: #262626; padding: 10px; border-radius: 6px; margin-bottom: 8px; border-left: 4px solid #555; }
   .ch-card.rec { border-left-color: #ff1744; background: #2e1a1a; }
   .ch-name { font-weight: bold; color: #90caf9; display: block; margin-bottom: 3px; }
@@ -53,7 +54,12 @@
       <span>SIO 1 — Live</span>
       <span id="cloud-st" class="conn-st">Connecting...</span>
     </div>
-    <div id="channels-sio1"></div>
+    <div id="channels-sio1">
+      <div class="ch-card"><div><span class="ch-name">CH 1-1</span><span class="clip-idle">Waiting for data...</span></div><div><span class="badge-idle">---</span></div></div>
+      <div class="ch-card"><div><span class="ch-name">CH 1-2</span><span class="clip-idle">Waiting for data...</span></div><div><span class="badge-idle">---</span></div></div>
+      <div class="ch-card"><div><span class="ch-name">CH 1-3</span><span class="clip-idle">Waiting for data...</span></div><div><span class="badge-idle">---</span></div></div>
+      <div class="ch-card"><div><span class="ch-name">CH 1-4</span><span class="clip-idle">Waiting for data...</span></div><div><span class="badge-idle">---</span></div></div>
+    </div>
   </div>
 
   <div class="panel panel-sio2">
@@ -63,8 +69,9 @@
     <div id="sio2-main-view"></div>
   </div>
 </div>
+
 <script>
-const FIREBASE_URL = "https://sio-monitor-default-rtdb.firebaseio.com/";
+const FIREBASE_BASE = "https://sio-monitor-default-rtdb.firebaseio.com".replace(/\/+$/, "");
 
 const defSch = [
   { ch: "CH 2-4", name: "NEWS 00:00 (X501) CLN", start: "23:58" },
@@ -121,7 +128,10 @@ function beep() {
     });
   } catch (e) {}
 }
-document.getElementById('sio-snd-btn').onclick = () => beep();
+document.getElementById('sio-snd-btn').onclick = () => {
+  beep();
+  document.getElementById('sio-snd-btn').innerText = '🔊 Sound Enabled';
+};
 
 function formatDuration(val) {
   if (!val) return '00:00:00';
@@ -135,13 +145,22 @@ function formatDuration(val) {
   }
   return str;
 }
-setInterval(() => {
-  if (FIREBASE_URL.includes('YOUR_FIREBASE')) return;
-  fetch(FIREBASE_URL + '/sio_live.json')
-    .then(res => res.json())
+
+function fetchLive() {
+  const st = document.getElementById('cloud-st');
+  fetch(FIREBASE_BASE + '/sio_live.json?t=' + Date.now())
+    .then(res => {
+      if (!res.ok) {
+        throw new Error('HTTP ' + res.status);
+      }
+      return res.json();
+    })
     .then(data => {
-      const st = document.getElementById('cloud-st');
-      if (!data) return;
+      if (!data) {
+        st.innerText = '⏳ Waiting for Bridge Data';
+        st.className = 'conn-st conn-warn';
+        return;
+      }
       const ageSec = Math.floor((Date.now() - (data.updatedAt || 0)) / 1000);
       if (ageSec > 15) {
         st.innerText = '⚠️ Bridge Offline (' + ageSec + 's ago)';
@@ -174,18 +193,24 @@ setInterval(() => {
         });
       }
     })
-    .catch(() => {
-      const st = document.getElementById('cloud-st');
-      st.innerText = '🔴 No Internet';
+    .catch(err => {
+      if (String(err).includes('401') || String(err).includes('403')) {
+        st.innerText = '🔒 Firebase Rules Blocked';
+      } else {
+        st.innerText = '🔴 Connection Error';
+      }
       st.className = 'conn-st conn-err';
     });
-}, 2000);
+}
+
+fetchLive();
+setInterval(fetchLive, 2000);
 
 function toMins(tStr) { const p = tStr.split(':'); return Number(p[0]) * 60 + Number(p[1]); }
 function minsSinceStart(item, nowM) { return (nowM - toMins(item.start) + 1440) % 1440; }
 function minsUntilStart(item, nowM) { return (toMins(item.start) - nowM + 1440) % 1440; }
 
-setInterval(() => {
+function updateClockAndSchedule() {
   const n = new Date(), h = n.getHours(), m = n.getMinutes(), nowM = h * 60 + m;
   const chs = ["CH 2-1", "CH 2-2", "CH 2-3", "CH 2-4"];
   document.getElementById('sio-clock').innerText = n.toTimeString().split(' ')[0];
@@ -231,7 +256,10 @@ setInterval(() => {
   const alertKey = h + '-' + m;
   if (shouldAlert && lastAlertKey !== alertKey) { beep(); lastAlertKey = alertKey; }
   document.getElementById('sio2-main-view').innerHTML = html;
-}, 1000);
+}
+
+updateClockAndSchedule();
+setInterval(updateClockAndSchedule, 1000);
 </script>
 </body>
 </html>
