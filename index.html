@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SIO Remote Monitor</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #121212; color: #fff; margin: 0; padding: 12px; font-size: 13px; }
+  .top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; background: #1e1e1e; padding: 10px 14px; border-radius: 8px; border-bottom: 2px solid #00e676; margin-bottom: 12px; gap: 8px; }
+  .main-title { font-size: 1.15em; font-weight: bold; }
+  .sio-clk { color: #00e676; font-family: monospace; font-size: 1.3em; font-weight: bold; }
+  .sio-btn { background: #333; color: #fff; border: 1px solid #666; border-radius: 5px; padding: 5px 10px; cursor: pointer; font-size: 0.9em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .panel { background: #1e1e1e; border: 1px solid #333; border-radius: 10px; padding: 12px; }
+  .panel-sio2 { border: 2px solid #00e676; }
+  .panel-hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; padding-bottom: 8px; margin-bottom: 10px; font-size: 1.05em; font-weight: bold; }
+  .conn-st { font-size: 0.75em; padding: 3px 8px; border-radius: 4px; background: #333; color: #aaa; }
+  .conn-ok { background: #1b5e20; color: #a5d6a7; }
+  .conn-err { background: #b71c1c; color: #ffcdd2; }
+  .ch-card { display: flex; justify-content: space-between; align-items: center; background: #262626; padding: 10px; border-radius: 6px; margin-bottom: 8px; border-left: 4px solid #555; }
+  .ch-card.rec { border-left-color: #ff1744; background: #2e1a1a; }
+  .ch-name { font-weight: bold; color: #90caf9; display: block; margin-bottom: 3px; }
+  .clip-name { font-family: monospace; font-size: 0.9em; color: #fff; font-weight: bold; }
+  .clip-idle { color: #777; font-size: 0.85em; }
+  .badge-rec { background: #ff1744; color: #fff; padding: 3px 7px; border-radius: 4px; font-size: 0.75em; font-weight: bold; animation: sioBlink 1.5s infinite; }
+  .badge-idle { background: #333; color: #888; padding: 3px 7px; border-radius: 4px; font-size: 0.75em; }
+  .tc { font-family: monospace; font-size: 0.9em; color: #ffd54f; font-weight: bold; display: block; margin-top: 3px; text-align: right; }
+  .sio-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 4px; border-bottom: 1px solid #333; gap: 8px; }
+  .ch-label { color: #90caf9; font-weight: bold; min-width: 60px; display: inline-block; }
+  .prog-label { font-weight: bold; }
+  .clip-sub { font-family: monospace; font-size: 0.8em; color: #aaa; display: block; margin-top: 2px; }
+  .sio-badge { padding: 3px 7px; border-radius: 4px; font-size: 0.8em; font-weight: bold; white-space: nowrap; }
+  .rec-ok { background: #00c853; color: #000; }
+  .rec-err { background: #ff1744; color: #fff; animation: sioBlink 0.7s infinite; }
+  .rec-wait { background: #ffab00; color: #000; }
+  .idle-txt { color: #777; font-weight: bold; }
+  .sio-next { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #555; color: #ffd54f; font-size: 0.9em; }
+  .tvu-note { background: #fff59d; color: #000; padding: 6px; margin-top: 8px; border-radius: 4px; font-weight: bold; text-align: center; }
+  @keyframes sioBlink { 50% { opacity: 0.35; } }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <div class="main-title">📱 SIO Remote Monitor</div>
+  <button id="sio-snd-btn" class="sio-btn">🔔 Enable Sound</button>
+  <span id="sio-clock" class="sio-clk">00:00:00</span>
+</div>
+
+<div class="grid">
+  <div class="panel">
+    <div class="panel-hdr">
+      <span>SIO 1 — Live</span>
+      <span id="cloud-st" class="conn-st">Connecting...</span>
+    </div>
+    <div id="channels-sio1"></div>
+  </div>
+
+  <div class="panel panel-sio2">
+    <div class="panel-hdr">
+      <span>SIO 2 — Schedule & Live</span>
+    </div>
+    <div id="sio2-main-view"></div>
+  </div>
+</div>
+<script>
+const FIREBASE_URL = "https://sio-monitor-default-rtdb.firebaseio.com/";
+
+const defSch = [
+  { ch: "CH 2-4", name: "NEWS 00:00 (X501) CLN", start: "23:58" },
+  { ch: "CH 2-4", name: "NEWS 01:00 (X501) CLN", start: "00:58" },
+  { ch: "CH 2-3", name: "NEWS 02:00 (X501) CLN", start: "01:58" },
+  { ch: "CH 2-4", name: "NEWS 03:00 (X501) CLN", start: "02:58" },
+  { ch: "CH 2-3", name: "NEWS 04:00 (X501) CLN", start: "03:58" },
+  { ch: "CH 2-4", name: "NEWS 05:00 (X501) CLN", start: "04:58" },
+  { ch: "CH 2-3", name: "NEWS 06:00 (X501) CLN", start: "05:58" },
+  { ch: "CH 2-4", name: "NEWS 07:00 (X501) CLN", start: "06:58" },
+  { ch: "CH 2-3", name: "NEWS 08:00 (X501) CLN", start: "07:58" },
+  { ch: "CH 2-4", name: "NEWS 09:00 (X501) CLN", start: "08:58" },
+  { ch: "CH 2-3", name: "NEWS 10:00 (X501) CLN", start: "09:58" },
+  { ch: "CH 2-4", name: "NEWS 11:00 (X501) CLN", start: "10:58" },
+  { ch: "CH 2-3", name: "NEWS 12:00", start: "11:58" },
+  { ch: "CH 2-2", name: "SOU GFX 12:25", start: "12:25" },
+  { ch: "CH 2-1", name: "SOU CLEAN 12:26", start: "12:26" },
+  { ch: "CH 2-4", name: "NEWS 13:00 (X501) CLN", start: "12:58" },
+  { ch: "CH 2-3", name: "NEWS 14:00 (X501) CLN", start: "13:58" },
+  { ch: "CH 2-4", name: "NEWS 15:00 (X501) CLN", start: "14:58" },
+  { ch: "CH 2-3", name: "NEWS 16:00 (X501) CLN", start: "15:58" },
+  { ch: "CH 2-2", name: "GHT GFX 16:55", start: "16:55" },
+  { ch: "CH 2-1", name: "GHT CLEAN 16:56", start: "16:56" },
+  { ch: "CH 2-4", name: "NEWS 17:00", start: "16:58" },
+  { ch: "CH 2-3", name: "NEWS 18:00 (X501) CLN", start: "17:58" },
+  { ch: "CH 2-4", name: "NEWS 19:00 (X501) CLN", start: "18:58" },
+  { ch: "CH 2-2", name: "MGH GFX 19:55", start: "19:55" },
+  { ch: "CH 2-3", name: "MGH CLEAN 19:57", start: "19:57" },
+  { ch: "CH 2-1", name: "GHE GFX 21:55", start: "21:55" },
+  { ch: "CH 2-4", name: "GHE CLEAN 21:56", start: "21:56" },
+  { ch: "CH 2-3", name: "NEWS 23:00 (X501) CLN", start: "22:58" }
+];
+
+let actx = null, lastAlertKey = '';
+let sio2State = {
+  "CH 2-1": { rec: false, clip: "" },
+  "CH 2-2": { rec: false, clip: "" },
+  "CH 2-3": { rec: false, clip: "" },
+  "CH 2-4": { rec: false, clip: "" }
+};
+
+function beep() {
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    [0, 0.35, 0.7, 1.3, 1.65, 2.0].forEach((d, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime((i === 2 || i === 5) ? 1046.5 : 880, actx.currentTime + d);
+      g.gain.setValueAtTime(0.5, actx.currentTime + d);
+      g.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + d + 0.3);
+      o.connect(g); g.connect(actx.destination);
+      o.start(actx.currentTime + d); o.stop(actx.currentTime + d + 0.3);
+    });
+  } catch (e) {}
+}
+document.getElementById('sio-snd-btn').onclick = () => beep();
+
+function formatDuration(val) {
+  if (!val) return '00:00:00';
+  const str = String(val);
+  if (str.endsWith('s')) {
+    const totalSec = Math.floor(parseFloat(str));
+    if (isNaN(totalSec)) return str;
+    return String(Math.floor(totalSec / 3600)).padStart(2, '0') + ':' +
+           String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0') + ':' +
+           String(totalSec % 60).padStart(2, '0');
+  }
+  return str;
+}
+setInterval(() => {
+  if (FIREBASE_URL.includes('YOUR_FIREBASE')) return;
+  fetch(FIREBASE_URL + '/sio_live.json')
+    .then(res => res.json())
+    .then(data => {
+      const st = document.getElementById('cloud-st');
+      if (!data) return;
+      const ageSec = Math.floor((Date.now() - (data.updatedAt || 0)) / 1000);
+      if (ageSec > 15) {
+        st.innerText = '⚠️ Bridge Offline (' + ageSec + 's ago)';
+        st.className = 'conn-st conn-err';
+      } else {
+        st.innerText = '🟢 Live Cloud';
+        st.className = 'conn-st conn-ok';
+      }
+
+      if (Array.isArray(data.sio1)) {
+        document.getElementById('channels-sio1').innerHTML = data.sio1.map(ch =>
+          '<div class="ch-card ' + (ch.rec ? 'rec' : '') + '">' +
+          '<div><span class="ch-name">' + ch.name + '</span>' +
+          (ch.rec ? '<span class="clip-name">🎬 ' + ch.clip + '</span>' : '<span class="clip-idle">Idle</span>') +
+          '</div><div>' +
+          (ch.rec ? '<span class="badge-rec">🔴 REC</span><span class="tc">' + formatDuration(ch.len) + '</span>' : '<span class="badge-idle">IDLE</span>') +
+          '</div></div>'
+        ).join('');
+      }
+
+      if (Array.isArray(data.sio2)) {
+        data.sio2.forEach(ch => {
+          const parts = ch.name.split('-');
+          const num = parts[1];
+          const key = 'CH 2-' + num;
+          if (sio2State[key]) {
+            sio2State[key].rec = ch.rec;
+            sio2State[key].clip = ch.clip;
+          }
+        });
+      }
+    })
+    .catch(() => {
+      const st = document.getElementById('cloud-st');
+      st.innerText = '🔴 No Internet';
+      st.className = 'conn-st conn-err';
+    });
+}, 2000);
+
+function toMins(tStr) { const p = tStr.split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+function minsSinceStart(item, nowM) { return (nowM - toMins(item.start) + 1440) % 1440; }
+function minsUntilStart(item, nowM) { return (toMins(item.start) - nowM + 1440) % 1440; }
+
+setInterval(() => {
+  const n = new Date(), h = n.getHours(), m = n.getMinutes(), nowM = h * 60 + m;
+  const chs = ["CH 2-1", "CH 2-2", "CH 2-3", "CH 2-4"];
+  document.getElementById('sio-clock').innerText = n.toTimeString().split(' ')[0];
+
+  let html = '', shouldAlert = false;
+  chs.forEach(ch => {
+    const chItems = defSch.filter(item => item.ch === ch && minsSinceStart(item, nowM) <= 120);
+    chItems.sort((a, b) => minsSinceStart(a, nowM) - minsSinceStart(b, nowM));
+    const latestItem = chItems[0];
+
+    const state = sio2State[ch];
+    const r = state.rec;
+    let bg = '', progName = latestItem ? latestItem.name : '---';
+
+    if (latestItem) {
+      const elapsed = minsSinceStart(latestItem, nowM);
+      if (r) {
+        bg = '<span class="sio-badge rec-ok">🟢 RECORDING</span>';
+      } else if (elapsed < 5) {
+        bg = '<span class="sio-badge rec-err">🔴 STOPPED!</span>';
+        shouldAlert = true;
+      } else {
+        progName = '---';
+        bg = '<span class="idle-txt">IDLE</span>';
+      }
+    } else {
+      bg = r ? '<span class="sio-badge rec-wait">🟠 EXTRA REC</span>' : '<span class="idle-txt">IDLE</span>';
+    }
+
+    const clipTag = (r && state.clip) ? '<span class="clip-sub">🎬 ' + state.clip + '</span>' : '';
+    html += '<div class="sio-row"><div><span class="ch-label">' + ch + '</span><span class="prog-label">' + progName + '</span>' + clipTag + '</div><div>' + bg + '</div></div>';
+  });
+
+  const upcoming = defSch
+    .filter(item => { const diff = minsUntilStart(item, nowM); return diff > 0 && diff <= 60; })
+    .sort((a, b) => minsUntilStart(a, nowM) - minsUntilStart(b, nowM))
+    .map(item => item.ch + ' ' + item.name + ' [' + item.start + ']')
+    .join(' | ');
+
+  html += '<div class="sio-next">⏳ NEXT: ' + (upcoming || 'None in next 60m') + '</div>';
+  if (h === 21 || h === 22) html += '<div class="tvu-note">⚠️ 22:00 TVU RECORDING (WAEL AWAD)</div>';
+
+  const alertKey = h + '-' + m;
+  if (shouldAlert && lastAlertKey !== alertKey) { beep(); lastAlertKey = alertKey; }
+  document.getElementById('sio2-main-view').innerHTML = html;
+}, 1000);
+</script>
+</body>
+</html>
